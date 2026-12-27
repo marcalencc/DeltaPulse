@@ -1,7 +1,7 @@
 # DeltaPulse
 
 Collects soccer betting odds from several sources into one format and serves the latest prices.
-See `spec.md` for the full plan (it uses the earlier name, PulseStream). This is part of Phase 1. The sources so far
+The sources so far
 are Polymarket, Kalshi and a mock generator with made-up teams. Each source is listed separately; the same
 match is not yet linked between them.
 
