@@ -23,9 +23,7 @@ public class ApiTests
         for (var i = 0; i < 100 && live?.Events.Sum(e => e.Markets.Sum(m => m.Prices.Count)) != MockOddsGenerator.FixtureCount * 3; i++)
         {
             await Task.Delay(100);
-            var response = await client.GetAsync("/api/v1/events/live");
-            if (response.IsSuccessStatusCode) // 503 until the first refresh.
-                live = await response.Content.ReadFromJsonAsync<LiveEventsResponse>();
+            live = await client.GetFromJsonAsync<LiveEventsResponse>("/api/v1/events/live");
         }
 
         Assert.Equal(MockOddsGenerator.FixtureCount, live!.Total);

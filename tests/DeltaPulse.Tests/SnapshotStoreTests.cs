@@ -34,6 +34,28 @@ public abstract class SnapshotStoreTests
         Assert.NotNull(await Live());
     }
 
+    /// <summary>More prices expire than one write clears.</summary>
+    protected async Task CheckReturnAfterOutage(Func<TimeProvider, ISnapshotStore> createStore)
+    {
+        var clock = new Clock { Now = _now.AddHours(-1) };
+        var store = createStore(clock);
+        for (var i = 0; i < 150; i++)
+            await store.TryUpdateAsync(At($"{_eventId}-{i}", clock.Now.AddMilliseconds(i)));
+
+        clock.Now = _now;
+        Assert.True(await store.TryUpdateAsync(At($"{_eventId}-149", _now)), "same price, but the old one had expired");
+        Assert.False(await store.TryUpdateAsync(At($"{_eventId}-149", _now)), "now it is unchanged");
+    }
+
+    protected static EventSnapshot At(string id, DateTimeOffset time) =>
+        EventSnapshot.FromProbability(id, "Test", "Market", MatchOutcome.HomeWin, 0.5m, time);
+
+    protected sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
     private async Task<EventSnapshot?> Live() =>
         (await Store.GetLiveAsync()).SingleOrDefault(s => s.EventId == _eventId);
 
@@ -50,12 +72,28 @@ public class InMemorySnapshotStoreTests : SnapshotStoreTests
 
     [Fact]
     public Task Drops_prices_that_are_too_old() => CheckExpiry();
+
+    [Fact]
+    public async Task Clears_expired_prices_without_being_read()
+    {
+        var clock = new Clock { Now = DateTimeOffset.UtcNow };
+        var store = new InMemorySnapshotStore(StoreOptions, clock);
+        await store.TryUpdateAsync(At("old", clock.Now));
+        clock.Now += StoreOptions.Value.SnapshotMaxAge + TimeSpan.FromSeconds(1);
+        await store.TryUpdateAsync(At("new", clock.Now));
+
+        clock.Now -= TimeSpan.FromMinutes(1); // "old" would count as live again if it were still stored.
+        Assert.Equal("new", Assert.Single(await store.GetLiveAsync()).EventId);
+    }
+
+    [Fact]
+    public Task Price_that_returns_after_an_outage_counts_as_new() =>
+        CheckReturnAfterOutage(clock => new InMemorySnapshotStore(StoreOptions, clock));
 }
 
 public class RedisSnapshotStoreTests : SnapshotStoreTests
 {
-    private readonly Lazy<ISnapshotStore> _store = new(() => new RedisSnapshotStore(
-        ConnectionMultiplexer.Connect(RedisFactAttribute.ConnectionString!), StoreOptions, TimeProvider.System));
+    private readonly Lazy<ISnapshotStore> _store = new(() => Create(TimeProvider.System));
 
     protected override ISnapshotStore Store => _store.Value;
 
@@ -64,6 +102,24 @@ public class RedisSnapshotStoreTests : SnapshotStoreTests
 
     [RedisFact]
     public Task Drops_prices_that_are_too_old() => CheckExpiry();
+
+    [RedisFact]
+    public Task Price_that_returns_after_an_outage_counts_as_new() => CheckReturnAfterOutage(Create);
+
+    [RedisFact]
+    public async Task Simultaneous_reads_are_shared_but_later_ones_are_fresh()
+    {
+        var reads = Enumerable.Range(0, 100).Select(_ => Store.GetLiveAsync()).ToList();
+        Assert.True(reads.Distinct().Count() < reads.Count);
+        await Task.WhenAll(reads);
+
+        var id = Guid.NewGuid().ToString("N");
+        await Store.TryUpdateAsync(At(id, DateTimeOffset.UtcNow));
+        Assert.Contains(await Store.GetLiveAsync(), s => s.EventId == id);
+    }
+
+    private static RedisSnapshotStore Create(TimeProvider time) =>
+        new(ConnectionMultiplexer.Connect(RedisFactAttribute.ConnectionString!), StoreOptions, time);
 }
 
 /// <summary>Skipped unless DELTAPULSE_TEST_REDIS holds a connection string.</summary>

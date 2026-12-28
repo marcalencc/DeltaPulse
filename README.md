@@ -43,10 +43,10 @@ The Redis tests are skipped unless `DELTAPULSE_TEST_REDIS` is set, for example t
 
 ## How it fits together
 
-    IOddsSource(s) -> SnapshotQueue (bounded, drops oldest) -> workers -> ISnapshotStore -> LiveOddsView -> API
+    IOddsSource(s) -> SnapshotQueue (bounded, drops oldest) -> workers -> ISnapshotStore (Redis or memory) -> API
 
-The API copies the store into a read-only `LiveOddsView` once a second and answers every odds request from that, so
-visitors add no load on the store. If the copy is more than 10 seconds old, the odds endpoints return 503.
+Every odds request reads the store, so it always returns the newest prices. If the store can't be read within
+2 seconds, the odds endpoints return 503.
 
 ## Add a bookmaker
 
