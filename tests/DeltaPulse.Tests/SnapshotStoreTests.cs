@@ -50,6 +50,28 @@ public class InMemorySnapshotStoreTests : SnapshotStoreTests
 
     [Fact]
     public Task Drops_prices_that_are_too_old() => CheckExpiry();
+
+    [Fact]
+    public async Task Clears_expired_prices_without_being_read()
+    {
+        var clock = new Clock { Now = DateTimeOffset.UtcNow };
+        var store = new InMemorySnapshotStore(StoreOptions, clock);
+        await store.TryUpdateAsync(At("old", clock.Now));
+        clock.Now += StoreOptions.Value.SnapshotMaxAge + TimeSpan.FromSeconds(1);
+        await store.TryUpdateAsync(At("new", clock.Now));
+
+        clock.Now -= TimeSpan.FromMinutes(1); // "old" would count as live again if it were still stored.
+        Assert.Equal("new", Assert.Single(await store.GetLiveAsync()).EventId);
+    }
+
+    private static EventSnapshot At(string id, DateTimeOffset time) =>
+        EventSnapshot.FromProbability(id, "Test", "Market", MatchOutcome.HomeWin, 0.5m, time);
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
 }
 
 public class RedisSnapshotStoreTests : SnapshotStoreTests

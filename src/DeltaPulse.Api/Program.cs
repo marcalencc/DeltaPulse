@@ -12,9 +12,6 @@ builder.Services.ConfigureHttpJsonOptions(json =>
 });
 builder.Services.AddOddsPipeline(builder.Configuration);
 
-builder.Services.AddSingleton<LiveOddsView.Holder>();
-builder.Services.AddHostedService<LiveOddsRefresher>();
-
 // Add new bookmakers here.
 builder.Services.AddMockOddsSource(builder.Configuration);
 builder.Services.AddPolymarketOddsSource(builder.Configuration);

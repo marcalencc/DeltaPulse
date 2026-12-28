@@ -11,7 +11,7 @@ public interface ISnapshotStore
     /// </summary>
     Task<bool> TryUpdateAsync(EventSnapshot snapshot);
 
-    /// <summary>Latest prices, leaving out any not confirmed within <c>SnapshotMaxAge</c>.</summary>
+    /// <summary>Latest prices, leaving out any not confirmed within <c>SnapshotMaxAge</c>. In no particular order.</summary>
     Task<IReadOnlyList<EventSnapshot>> GetLiveAsync();
 
     /// <summary>Throws if the store can't be reached.</summary>
