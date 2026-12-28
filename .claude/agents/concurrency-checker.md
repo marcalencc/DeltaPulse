@@ -1,6 +1,6 @@
 ---
 name: concurrency-checker
-description: Read-only concurrency reviewer for DeltaPulse. Use proactively after every commit to DeltaPulse, and whenever someone asks about races, ordering, locking, cancellation or shutdown. It cannot run git, so give it the commit message, changed files and diff.
+description: Read-only concurrency reviewer for DeltaPulse. Use proactively after a commit that touches async code, shared state, queues, workers, stores or shutdown, and whenever someone asks about races, ordering, locking, cancellation or shutdown. It cannot run git, so give it the commit message, changed files and diff.
 tools: Read, Grep, Glob
 model: inherit
 color: blue

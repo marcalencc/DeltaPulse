@@ -1,6 +1,6 @@
 ---
 name: scraping-leak-checker
-description: Read-only reviewer of scraping, HTML and JSON parsing, and memory leaks for DeltaPulse. Use proactively after every commit to DeltaPulse, and whenever a source returns wrong, missing or stale prices or memory grows. It cannot run git, so give it the commit message, changed files and diff.
+description: Read-only reviewer of scraping, HTML and JSON parsing, and memory leaks for DeltaPulse. Use proactively after a commit that touches fetching, parsing, odds conversion or anything that could affect memory, and whenever a source returns wrong, missing or stale prices or memory grows. It cannot run git, so give it the commit message, changed files and diff.
 tools: Read, Grep, Glob
 model: inherit
 color: orange

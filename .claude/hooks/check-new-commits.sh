@@ -1,7 +1,7 @@
 #!/bin/sh
-# Tells Claude to run the two read-only checkers when DeltaPulse has commits they haven't seen.
+# Tells Claude when DeltaPulse has commits nobody has looked at. Claude then decides which read-only checkers they need.
 # Usage: check-new-commits.sh <hook event name>   (hook input arrives on stdin)
-#        check-new-commits.sh done <commit>       (records that a commit has been checked)
+#        check-new-commits.sh done <commit>       (records that a commit has been looked at)
 root=$(cd "$(dirname "$0")/../.." && pwd) || exit 0
 repo="${DELTAPULSE_REPO:-$root}"
 state="${DELTAPULSE_CHECK_STATE:-$root/.claude/commit-checks}"
@@ -37,4 +37,4 @@ fi
 echo "$head" > "$state/announced"
 
 printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" \
-    "DeltaPulse has commits that have not been checked: $range. Every commit triggers the read-only subagents concurrency-checker and scraping-leak-checker. Run both now, side by side, as described in CLAUDE.md, then record the result from the repository root with: sh .claude/hooks/check-new-commits.sh done $head"
+    "DeltaPulse has commits that have not been checked: $range. Read the diff now and decide, as described in CLAUDE.md, whether it needs the read-only subagents concurrency-checker, scraping-leak-checker, both or neither. Run the ones it needs, say what you skipped and why, then record it from the repository root with: sh .claude/hooks/check-new-commits.sh done $head"
