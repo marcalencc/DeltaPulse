@@ -9,4 +9,6 @@ public sealed record PipelineStats(
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(PipelineStats))]
+[JsonSerializable(typeof(LiveEventsResponse))]
+[JsonSerializable(typeof(SourcesResponse))]
 internal sealed partial class ApiJsonContext : JsonSerializerContext;

@@ -27,6 +27,7 @@ public sealed class InMemorySnapshotStore(IOptions<PipelineOptions> options, Tim
     public Task<IReadOnlyList<EventSnapshot>> GetLiveAsync()
     {
         var cutoff = time.GetUtcNow() - options.Value.SnapshotMaxAge;
+        KeyValuePair<string, EventSnapshot>[] live;
         lock (_lock)
         {
             foreach (var (key, snapshot) in _latest)
@@ -35,9 +36,12 @@ public sealed class InMemorySnapshotStore(IOptions<PipelineOptions> options, Tim
                     _latest.Remove(key);
             }
 
-            return Task.FromResult<IReadOnlyList<EventSnapshot>>(
-                [.. _latest.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value)]);
+            live = [.. _latest];
         }
+
+        // Sorted after the lock is released, so writers wait only for the copy.
+        return Task.FromResult<IReadOnlyList<EventSnapshot>>(
+            [.. live.OrderBy(entry => entry.Key, StringComparer.Ordinal).Select(entry => entry.Value)]);
     }
 
     public Task PingAsync() => Task.CompletedTask;

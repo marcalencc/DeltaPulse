@@ -11,7 +11,10 @@ Needs the .NET 10 SDK.
 
     dotnet run --project src/DeltaPulse.Api
 
-- http://localhost:5151/api/v1/events/live: latest prices
+- http://localhost:5151/api/v1/events/live: latest prices, grouped by match. Optional: `source` (repeatable),
+  `search` (text in the market name), `limit` (1-500, default 100) and `offset`
+- http://localhost:5151/api/v1/events/Mock/mock-001: one match, by source and event id
+- http://localhost:5151/api/v1/sources: each source, with its number of live prices and the time of the latest one
 - http://localhost:5151/api/v1/stats: how many prices were received, changed, ignored and dropped
 - http://localhost:5151/health/live and `/health/ready`
 
@@ -40,7 +43,10 @@ The Redis tests are skipped unless `DELTAPULSE_TEST_REDIS` is set, for example t
 
 ## How it fits together
 
-    IOddsSource(s) -> SnapshotQueue (bounded, drops oldest) -> workers -> ISnapshotStore -> API
+    IOddsSource(s) -> SnapshotQueue (bounded, drops oldest) -> workers -> ISnapshotStore -> LiveOddsView -> API
+
+The API copies the store into a read-only `LiveOddsView` once a second and answers every odds request from that, so
+visitors add no load on the store. If the copy is more than 10 seconds old, the odds endpoints return 503.
 
 ## Add a bookmaker
 

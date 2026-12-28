@@ -2,7 +2,6 @@ using DeltaPulse.Api;
 using DeltaPulse.Core.Odds;
 using DeltaPulse.Core.Pipeline;
 using DeltaPulse.Core.Sources;
-using DeltaPulse.Core.Storage;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -13,6 +12,9 @@ builder.Services.ConfigureHttpJsonOptions(json =>
 });
 builder.Services.AddOddsPipeline(builder.Configuration);
 
+builder.Services.AddSingleton<LiveOddsView.Holder>();
+builder.Services.AddHostedService<LiveOddsRefresher>();
+
 // Add new bookmakers here.
 builder.Services.AddMockOddsSource(builder.Configuration);
 builder.Services.AddPolymarketOddsSource(builder.Configuration);
@@ -22,7 +24,7 @@ builder.Services.AddHealthChecks().AddCheck<StoreHealthCheck>("store");
 
 var app = builder.Build();
 
-app.MapGet("/api/v1/events/live", (ISnapshotStore store) => store.GetLiveAsync());
+app.MapOddsEndpoints();
 app.MapGet("/api/v1/stats", (PipelineMetrics metrics, SnapshotQueue queue) => new PipelineStats(
     metrics.Received, metrics.Changed, metrics.Ignored, metrics.Dropped, metrics.Failed, queue.Count));
 
