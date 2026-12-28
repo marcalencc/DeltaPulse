@@ -29,12 +29,16 @@ public sealed class RedisSnapshotStore(
         end
         local seen = redis.call('ZSCORE', KEYS[3], ARGV[1])
         if seen and tonumber(ARGV[2]) < tonumber(seen) then return 0 end
-        local changed = redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[3]
+        local expired = seen and tonumber(seen) < tonumber(ARGV[5]) -- Not cleared yet, but no longer live.
+        local changed = expired or redis.call('HGET', KEYS[2], ARGV[1]) ~= ARGV[3]
         redis.call('HSET', KEYS[1], ARGV[1], ARGV[4])
         redis.call('HSET', KEYS[2], ARGV[1], ARGV[3])
         redis.call('ZADD', KEYS[3], ARGV[2], ARGV[1])
         return changed and 1 or 0
         """;
+
+    private readonly Lock _lock = new();
+    private Task<IReadOnlyList<EventSnapshot>>? _read;
 
     public async Task<bool> TryUpdateAsync(EventSnapshot snapshot)
     {
@@ -49,7 +53,21 @@ public sealed class RedisSnapshotStore(
         return (int)result == 1;
     }
 
-    public async Task<IReadOnlyList<EventSnapshot>> GetLiveAsync()
+    /// <summary>
+    /// Callers that arrive during a read share it, so reads can't pile up on the connection that writes also use.
+    /// A finished read is never reused.
+    /// </summary>
+    public Task<IReadOnlyList<EventSnapshot>> GetLiveAsync()
+    {
+        lock (_lock)
+        {
+            if (_read is null or { IsCompleted: true })
+                _read = ReadLiveAsync();
+            return _read;
+        }
+    }
+
+    private async Task<IReadOnlyList<EventSnapshot>> ReadLiveAsync()
     {
         var cutoff = Cutoff();
         var values = await redis.GetDatabase().HashValuesAsync(Keys[0]);
