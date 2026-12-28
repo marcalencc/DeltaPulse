@@ -37,4 +37,4 @@ fi
 echo "$head" > "$state/announced"
 
 printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$1" \
-    "DeltaPulse has commits that have not been checked: $range. Read the diff now and decide, as described in CLAUDE.md, whether it needs the read-only subagents concurrency-checker, scraping-leak-checker, both or neither. Run the ones it needs, say what you skipped and why, then record it from the repository root with: sh .claude/hooks/check-new-commits.sh done $head"
+    "DeltaPulse has commits that have not been checked: $range. Decide cheaply, as described in CLAUDE.md, whether it needs the read-only subagents concurrency-checker, scraping-leak-checker, both or neither. Run the ones it needs, say what you skipped and why, then record it from the repository root with: sh .claude/hooks/check-new-commits.sh done $head"
