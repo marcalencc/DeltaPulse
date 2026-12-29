@@ -2,7 +2,7 @@ using System.Net;
 using System.Text;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
 using DeltaPulse.Core.Sources;
@@ -95,9 +95,11 @@ public class SxBetTests
     [InlineData("\"gameTime\":", "\"gameTime\":null,\"was\":")]
     [InlineData("\"gameTime\":", "\"gameTime\":\"soon\",\"was\":")]
     [InlineData("\"gameTime\":", "\"gameTime\":1798661700000,\"was\":")] // Milliseconds.
-    public async Task SxBet_skips_a_market_without_all_its_details(string detail, string broken)
+    [InlineData(null, "null")]
+    [InlineData(null, "\"0x1\"")]
+    public async Task SxBet_skips_a_market_without_all_its_details(string? detail, string broken)
     {
-        var bad = Market("0x1", "Home").Replace(detail, broken);
+        var bad = detail is null ? broken : Market("0x1", "Home").Replace(detail, broken);
         Assert.NotEqual(Market("0x1", "Home"), bad);
         const string half = "50000000000000000000";
         var odds = Odds(("0x1", half, half), ("0x2", half, half));
@@ -113,13 +115,21 @@ public class SxBetTests
     [InlineData("""{"marketHash":"0x1","outcomeOne":{"percentageOdds":50000000000000000000}}""")]
     [InlineData("""{"marketHash":"0x1","outcomeOne":{}}""")]
     [InlineData("""{"marketHash":"0x1","outcomeOne":{"percentageOdds":"half"}}""")]
+    [InlineData("""{"marketHash":"0x1","outcomeOne":"50000000000000000000"}""")]
+    [InlineData("""{"marketHash":"0x1","outcomeOne":{"percentageOdds":"50000000000000000000"},"outcomeTwo":"50000000000000000000"}""")]
+    [InlineData("""{"marketHash":"0x1","outcomeOne":{"percentageOdds":"50000000000000000000"},"outcomeTwo":{"percentageOdds":null}}""")]
+    [InlineData("""{"marketHash":null,"outcomeOne":{"percentageOdds":"50000000000000000000"}}""")]
+    [InlineData("""{"hash":"0x1","outcomeOne":{"percentageOdds":"50000000000000000000"}}""")]
+    [InlineData("null")]
+    [InlineData("\"0x1\"")]
     public async Task SxBet_skips_a_price_it_cannot_read(string bad)
     {
         var markets = Market("0x1", "Home") + "," + Market("0x2", "Away");
         const string good = """{"marketHash":"0x2","outcomeOne":{"percentageOdds":"50000000000000000000"},"outcomeTwo":{"percentageOdds":"50000000000000000000"}}""";
 
-        var api = SxBetApi(markets, $$"""{"data":{"bestOdds":[{{bad}},{"marketHash":null},{{good}}]} }""");
+        var api = SxBetApi(markets, $$"""{"data":{"bestOdds":[{{bad}},{{good}}]} }""");
         Assert.Equal(MatchOutcome.AwayWin, Assert.Single(await ReadSxBetAsync(api, Kickoff.AddHours(-1))).Outcome);
+        Assert.Equal("Skipped 1 prices from SX Bet that can't be read", Assert.Single(api.Warnings));
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             ReadSxBetAsync(SxBetApi(markets, $$"""{"data":{"bestOdds":[{{bad}}]} }"""), Kickoff.AddHours(-1)));
@@ -128,6 +138,7 @@ public class SxBetTests
     [Theory]
     [InlineData(null)]
     [InlineData("""{"data":{"markets":[{"id":"new format"}]}}""")]
+    [InlineData("""{"data":{"markets":[]}}""")]
     public async Task SxBet_keeps_its_markets_when_the_list_cannot_be_refreshed(string? badReply)
     {
         var lists = 0;
@@ -136,10 +147,20 @@ public class SxBetTests
             : ++lists == 1 ? $$"""{"data":{"markets":[{{Market("0x1", "Home")}}]} }""" : badReply);
 
         // The clock moves half a minute per poll. The list is due again after 5 minutes, then a minute after failing.
-        var prices = await ReadPollAsync(CreateSxBet(api, Kickoff.AddHours(-1), polls: 12), api);
+        var prices = await ReadPollAsync(CreateSxBet(api, Kickoff.AddHours(-1), polls: 14), api);
 
-        Assert.Equal(12, prices.Count);
-        Assert.Equal(2, lists);
+        Assert.Equal(14, prices.Count);
+        Assert.Equal(3, lists);
+        Assert.Equal(2, api.Warnings.Count);
+    }
+
+    [Fact]
+    public async Task SxBet_may_have_no_markets_at_first()
+    {
+        var api = SxBetApi("", "");
+
+        Assert.Empty(await ReadSxBetAsync(api, Kickoff));
+        Assert.Empty(api.Warnings);
     }
 
     [Fact]
@@ -186,7 +207,7 @@ public class SxBetTests
 
     private static SxBetOddsSource CreateSxBet(FakeApi api, DateTimeOffset now, int polls = 1) => new(
         new HttpClient(api) { BaseAddress = SxBetOddsSource.BaseAddress }, Options.Create(new SxBetOptions { ApiKey = "secret" }),
-        new PollClock(now, polls, api.PollEnded), NullLogger<SxBetOddsSource>.Instance);
+        new PollClock(now, polls, api.PollEnded), new WarningLog(api.Warnings));
 
     private static Task<List<EventSnapshot>> ReadSxBetAsync(FakeApi api, DateTimeOffset now) =>
         ReadPollAsync(CreateSxBet(api, now), api);
@@ -224,10 +245,24 @@ public class SxBetTests
         }
     }
 
+    private sealed class WarningLog(List<string> warnings) : ILogger<SxBetOddsSource>
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            if (logLevel >= LogLevel.Warning)
+                warnings.Add(formatter(state, exception));
+        }
+    }
+
     private sealed class FakeApi(Func<string, string?> reply) : HttpMessageHandler
     {
         public List<string> Requests { get; } = [];
         public List<string> Keys { get; } = [];
+        public List<string> Warnings { get; } = [];
         public CancellationTokenSource PollEnded { get; } = new();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)

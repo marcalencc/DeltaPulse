@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -67,8 +68,14 @@ public sealed class SxBetOddsSource(
 
             // Stamped with the time we saw the price: SX Bet gives no time for the quote itself.
             var seen = _time.GetUtcNow();
-            snapshots.AddRange(page.BestOdds.Select(odds => ToSnapshot(odds, scores, seen)).OfType<EventSnapshot>());
-            unreadable += page.BestOdds.Count(odds => odds.OutcomeOne is not null && ToProbability(odds.OutcomeOne) is null);
+            foreach (var entry in page.BestOdds)
+            {
+                var odds = ReadOrNull(entry, SxBetJsonContext.Default.SxBetOdds);
+                if (odds?.MarketHash is null || !IsReadable(odds.OutcomeOne) || !IsReadable(odds.OutcomeTwo))
+                    unreadable++;
+                else if (ToSnapshot(odds, odds.MarketHash, scores, seen) is { } snapshot)
+                    snapshots.Add(snapshot);
+            }
         }
 
         // SX Bet has probably changed its format.
@@ -109,7 +116,7 @@ public sealed class SxBetOddsSource(
             var page = await GetAsync(url, SxBetJsonContext.Default.Markets, cancellationToken);
             foreach (var listed in page.Markets)
             {
-                if (ToMarket(listed) is { } market)
+                if (ToMarket(ReadOrNull(listed, SxBetJsonContext.Default.SxBetMarket)) is { } market)
                     markets[market.Hash] = market;
                 else
                     skipped++;
@@ -119,9 +126,9 @@ public sealed class SxBetOddsSource(
             if (!string.IsNullOrEmpty(next))
                 continue;
 
-            // SX Bet has probably changed its format. Failing keeps the old list in use.
-            if (markets.Count == 0 && skipped > 0)
-                throw new InvalidDataException($"None of the {skipped} markets from SX Bet has all its details.");
+            // SX Bet has probably changed its format, or lost its list for a moment. Failing keeps the old list in use.
+            if (markets.Count == 0 && (skipped > 0 || _markets.Count > 0))
+                throw new InvalidDataException($"SX Bet sent no markets that can be used, and {skipped} without all their details.");
             if (skipped > 0)
                 logger.LogWarning("Skipped {Skipped} markets from SX Bet without all their details", skipped);
             return markets;
@@ -194,10 +201,10 @@ public sealed class SxBetOddsSource(
         return minute > end ? $"{end}+{minute - end}'" : $"{minute}'";
     }
 
-    private EventSnapshot? ToSnapshot(SxBetOdds odds, Dictionary<string, MatchScore> scores, DateTimeOffset seen)
+    private EventSnapshot? ToSnapshot(SxBetOdds odds, string marketHash, Dictionary<string, MatchScore> scores, DateTimeOffset seen)
     {
         // Backing the other side at 0.55 is the same as someone buying this one at 0.45.
-        if (odds.MarketHash is null || !_markets.TryGetValue(odds.MarketHash, out var market) ||
+        if (!_markets.TryGetValue(marketHash, out var market) ||
             ToProbability(odds.OutcomeOne) is not { } ask ||
             !options.Value.IsUsable(1m - ToProbability(odds.OutcomeTwo), ask))
             return null;
@@ -217,10 +224,25 @@ public sealed class SxBetOddsSource(
             new(market.League, market.Kickoff, scores.GetValueOrDefault(market.EventId)));
     }
 
+    /// <summary>A side nobody offers is readable. A price in an unexpected format isn't.</summary>
+    private static bool IsReadable(SxBetOffer? offer) => offer is null || ToProbability(offer) is not null;
+
     private static decimal? ToProbability(SxBetOffer? offer) =>
         decimal.TryParse(offer?.PercentageOdds, NumberStyles.None, CultureInfo.InvariantCulture, out var scaled)
             ? scaled / OddsScale
             : null;
+
+    private static T? ReadOrNull<T>(JsonElement json, JsonTypeInfo<T> type) where T : class
+    {
+        try
+        {
+            return json.Deserialize(type);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     private async Task<T> GetAsync<T>(string url, JsonTypeInfo<SxBetReply<T>> type, CancellationToken cancellationToken)
     {
