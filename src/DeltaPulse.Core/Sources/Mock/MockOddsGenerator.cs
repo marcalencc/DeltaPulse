@@ -2,13 +2,21 @@ using DeltaPulse.Core.Odds;
 
 namespace DeltaPulse.Core.Sources.Mock;
 
-/// <summary>Random-walks match-result odds for made-up soccer fixtures. Not thread-safe.</summary>
+/// <summary>
+/// Random-walks match-result odds for made-up soccer fixtures, with made-up scores that don't affect the odds.
+/// Not thread-safe.
+/// </summary>
 public sealed class MockOddsGenerator(int seed)
 {
     /// <summary>The three implied probabilities add up to this, like a real bookmaker's margin.</summary>
     private const double Overround = 1.05;
     private const double RepeatChance = 0.2;
 
+    /// <summary>Each fixture is played again this often, so that some are always under way.</summary>
+    private static readonly TimeSpan ReplayEvery = TimeSpan.FromHours(4);
+    private static readonly TimeSpan KickoffGap = TimeSpan.FromMinutes(30);
+
+    private static readonly string[] Leagues = ["Mock Premier League", "Mock Championship"];
     private static readonly MatchOutcome[] Outcomes = Enum.GetValues<MatchOutcome>();
     private static readonly string[] Teams =
     [
@@ -22,6 +30,7 @@ public sealed class MockOddsGenerator(int seed)
     private readonly double[][] _weights = CreateWeights(seed);
     private int _fixture;
     private int _nextOutcome;
+    private MatchInfo? _match;
 
     public static int FixtureCount => Teams.Length / 2;
 
@@ -34,6 +43,7 @@ public sealed class MockOddsGenerator(int seed)
             // Some updates repeat the last price, as real feeds do, to exercise deduplication.
             if (_random.NextDouble() >= RepeatChance)
                 Move(_weights[_fixture]);
+            _match = CreateMatch(_fixture, timestamp);
         }
 
         var weights = _weights[_fixture];
@@ -44,10 +54,31 @@ public sealed class MockOddsGenerator(int seed)
             $"{Teams[_fixture * 2]} vs {Teams[_fixture * 2 + 1]}: Match result",
             Outcomes[_nextOutcome],
             probability,
-            timestamp);
+            timestamp,
+            _match);
 
         _nextOutcome = (_nextOutcome + 1) % Outcomes.Length;
         return snapshot;
+    }
+
+    private static MatchInfo CreateMatch(int fixture, DateTimeOffset now)
+    {
+        // The replay that is nearest: it ends less than half a cycle ago or starts within half a cycle.
+        var first = DateTimeOffset.UnixEpoch + fixture * KickoffGap;
+        var kickoff = first + Math.Round((now - first) / ReplayEvery) * ReplayEvery;
+        var minute = (int)Math.Floor((now - kickoff).TotalMinutes);
+        var (played, clock) = minute switch
+        {
+            < 0 => (0, null),
+            < 45 => (minute, $"{minute + 1}'"),
+            < 60 => (45, "HT"),
+            < 105 => (minute - 15, $"{minute - 14}'"),
+            _ => (90, "FT"),
+        };
+
+        // One goal every so many minutes, different for each team.
+        var score = clock is null ? null : new MatchScore(played / (25 + fixture * 7), played / (70 - fixture * 6), clock);
+        return new(Leagues[fixture % Leagues.Length], kickoff, score);
     }
 
     // Clamping the weights keeps every probability well inside 0-1.

@@ -24,6 +24,10 @@ public abstract class SnapshotStoreTests
         Assert.True(await Store.TryUpdateAsync(Price(0.55m, 2)), "changed price is kept");
         Assert.False(await Store.TryUpdateAsync(Price(0.60m, 1)), "older price is ignored");
         Assert.Equal(0.55m, (await Live())!.ImpliedProbability);
+
+        var match = new MatchInfo("League", _now, new(1, 0, "43'"));
+        Assert.False(await Store.TryUpdateAsync(Price(0.55m, 3) with { Match = match }), "a new score isn't a changed price");
+        Assert.Equal(match, (await Live())!.Match);
     }
 
     protected async Task CheckExpiry()

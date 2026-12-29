@@ -17,6 +17,7 @@ public static class OddsQueries
             .Where(match => string.IsNullOrEmpty(search) ||
                 match.Any(p => p.MarketName.Contains(search, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(match => match.Key.Source, StringComparer.Ordinal)
+            .ThenBy(match => Info(match)?.KickoffUtc ?? DateTimeOffset.MaxValue)
             .ThenBy(match => match.Key.EventId, StringComparer.Ordinal)
             .ToList();
 
@@ -46,8 +47,13 @@ public static class OddsQueries
         ]);
     }
 
-    private static LiveEvent ToEvent(IGrouping<(string Source, string EventId), EventSnapshot> match) =>
-        new(match.Key.Source, match.Key.EventId,
+    /// <summary>From the newest price, because a price that stopped updating holds an old score.</summary>
+    private static MatchInfo? Info(IEnumerable<EventSnapshot> match) => match.MaxBy(p => p.TimestampUtc)!.Match;
+
+    private static LiveEvent ToEvent(IGrouping<(string Source, string EventId), EventSnapshot> match)
+    {
+        var info = Info(match);
+        return new(match.Key.Source, match.Key.EventId, info?.League, info?.KickoffUtc, info?.Score,
         [
             .. match
                 .GroupBy(p => p.MarketName)
@@ -59,4 +65,5 @@ public static class OddsQueries
                         .Select(p => new LivePrice(p.Outcome, p.DecimalOdds, p.ImpliedProbability, p.TimestampUtc)),
                 ])),
         ]);
+    }
 }

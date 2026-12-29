@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net.Http.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
 using DeltaPulse.Core.Sources.Polling;
@@ -9,7 +10,7 @@ namespace DeltaPulse.Core.Sources.Polymarket;
 /// <summary>
 /// Match-result prices from Polymarket's public Gamma API, which needs no sign-in.
 /// </summary>
-public sealed class PolymarketOddsSource(HttpClient http, IOptions<PolymarketOptions> options, TimeProvider time)
+public sealed partial class PolymarketOddsSource(HttpClient http, IOptions<PolymarketOptions> options, TimeProvider time)
     : PollingOddsSource(options.Value.PollInterval, time)
 {
     public const string SourceName = "Polymarket";
@@ -71,8 +72,29 @@ public sealed class PolymarketOddsSource(HttpClient http, IOptions<PolymarketOpt
             return null;
 
         return EventSnapshot.FromProbability(
-            match.Id, SourceName, $"{home} vs {away}: Match result", outcome, ask, seen);
+            match.Id, SourceName, $"{home} vs {away}: Match result", outcome, ask, seen, ToMatchInfo(match));
     }
+
+    private static MatchInfo ToMatchInfo(PolymarketEvent match)
+    {
+        var league = match.Series is [{ Title: { } title }, ..] ? Season().Replace(title, "") : null;
+        DateTimeOffset? kickoff = DateTimeOffset.TryParse(
+            match.StartTime, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var start) ? start : null;
+
+        MatchScore? score = null;
+        if (match.Live == true && match.Score?.Split('-') is [var home, var away] &&
+            int.TryParse(home, NumberStyles.None, CultureInfo.InvariantCulture, out var homeGoals) &&
+            int.TryParse(away, NumberStyles.None, CultureInfo.InvariantCulture, out var awayGoals))
+        {
+            var clock = match.Period is "1H" or "2H" && !string.IsNullOrEmpty(match.Elapsed) ? $"{match.Elapsed}'" : match.Period;
+            score = new(homeGoals, awayGoals, clock);
+        }
+
+        return new(league, kickoff, score);
+    }
+
+    [GeneratedRegex(@" \d{4}$")]
+    private static partial Regex Season();
 
     private static string Format(DateTimeOffset value) =>
         value.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);

@@ -31,6 +31,21 @@ public class MockOddsTests
     }
 
     [Fact]
+    public void Some_matches_are_always_live_and_some_still_to_come()
+    {
+        for (var hour = 0; hour < 24; hour++)
+        {
+            var now = Now.AddHours(hour);
+            var generator = new MockOddsGenerator(1);
+            var matches = Enumerable.Range(0, 500).Select(_ => generator.Next(now)).DistinctBy(p => p.EventId).Select(p => p.Match!).ToList();
+
+            Assert.Contains(matches, m => m.Score?.Clock?.EndsWith('\'') == true);
+            Assert.Contains(matches, m => m.Score is null && m.KickoffUtc > now);
+            Assert.All(matches, m => Assert.Equal(m.KickoffUtc <= now, m.Score is not null));
+        }
+    }
+
+    [Fact]
     public async Task Stream_keeps_to_the_highest_configured_rate()
     {
         var source = new MockOddsSource(Options.Create(new MockOddsOptions { TicksPerSecond = 2000 }), TimeProvider.System);
