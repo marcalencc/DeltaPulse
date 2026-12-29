@@ -21,6 +21,12 @@ builder.Services.AddHealthChecks().AddCheck<StoreHealthCheck>("store");
 
 var app = builder.Build();
 
+// The odds page in wwwroot. Browsers check for a newer version on every load.
+app.UseFileServer(new FileServerOptions
+{
+    StaticFileOptions = { OnPrepareResponse = file => file.Context.Response.Headers.CacheControl = "no-cache" },
+});
+
 app.MapOddsEndpoints();
 app.MapGet("/api/v1/stats", (PipelineMetrics metrics, SnapshotQueue queue) => new PipelineStats(
     metrics.Received, metrics.Changed, metrics.Ignored, metrics.Dropped, metrics.Failed, queue.Count));

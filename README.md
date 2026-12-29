@@ -11,7 +11,11 @@ Needs the .NET 10 SDK.
 
     dotnet run --project src/DeltaPulse.Api
 
-- http://localhost:5151/api/v1/events/live: latest prices, grouped by match. Optional: `source` (repeatable),
+- http://localhost:5151: the odds page, with a tab per bookmaker. It checks for new prices every 2 seconds; a price
+  flickers green when it goes up and red when it goes down. Matches are grouped by league, with the local kick-off
+  time or the live score. The page is in `src/DeltaPulse.Api/wwwroot`
+- http://localhost:5151/api/v1/events/live: latest prices, grouped by match, with
+  the league, kick-off time and live score where the source has them. Optional: `source` (repeatable),
   `search` (text in the market name), `limit` (1-500, default 100) and `offset`
 - http://localhost:5151/api/v1/events/Mock/mock-001: one match, by source and event id
 - http://localhost:5151/api/v1/sources: each source, with its number of live prices and the time of the latest one
@@ -31,6 +35,9 @@ buy and sell offers are more than `MaxSpread` (0.10) apart, because those are us
 
 - **Polymarket** (`Sources:Polymarket`): every soccer match that kicks off within `DaysAhead` days.
 - **Kalshi** (`Sources:Kalshi`): the competitions listed in `Series`, one request each per poll.
+
+Leagues are named as each source names them. Scores come from the same sources, once per poll, so they can be half a
+minute behind. A match can lack a score, and Kalshi's prices are still collected when its scores can't be.
 
 Failed requests are retried with growing waits. Every running copy of the app polls for itself, so before running
 several, let only one copy at a time poll each source, for example by holding a short lock in Redis.

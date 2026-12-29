@@ -26,6 +26,23 @@ public class OddsQueriesTests
     }
 
     [Fact]
+    public void Matches_are_listed_by_kickoff_with_the_score_from_the_newest_price()
+    {
+        EventSnapshot[] prices =
+        [
+            Price("A", "1", "Reds vs Blues", MatchOutcome.HomeWin, 0) with { Match = new("League", Now.AddHours(2), null) },
+            Price("A", "2", "Greens vs Golds", MatchOutcome.HomeWin, 5) with { Match = new("League", Now, new(1, 0, "9'")) },
+            Price("A", "2", "Greens vs Golds", MatchOutcome.Draw, 0) with { Match = new("League", Now, new(0, 0, "8'")) },
+            Price("A", "0", "Whites vs Blacks", MatchOutcome.HomeWin, 0),
+        ];
+
+        var events = OddsQueries.Find(prices, Now, [], null, 100, 0).Events;
+
+        Assert.Equal(["2", "1", "0"], events.Select(e => e.EventId));
+        Assert.Equal(("League", Now, new MatchScore(1, 0, "9'")), (events[0].League, events[0].KickoffUtc, events[0].Score));
+    }
+
+    [Fact]
     public void Filters_ignore_case_and_total_counts_every_page()
     {
         Assert.Equal(2, Find(["a"], null, 100, 0).Total);

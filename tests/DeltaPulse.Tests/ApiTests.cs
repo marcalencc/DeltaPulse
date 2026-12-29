@@ -76,6 +76,19 @@ public class ApiTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 
+    [Theory]
+    [InlineData("/", "text/html")]
+    [InlineData("/site.js", "text/javascript")]
+    [InlineData("/site.css", "text/css")]
+    public async Task Odds_page_is_served(string path, string mediaType)
+    {
+        await using var app = CreateApp(mockEnabled: false);
+        var response = await app.CreateClient().GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(mediaType, response.Content.Headers.ContentType?.MediaType);
+        Assert.True(response.Headers.CacheControl?.NoCache);
+    }
+
     private static async Task<JsonElement> AssertProblem(HttpResponseMessage response, HttpStatusCode status)
     {
         Assert.Equal(status, response.StatusCode);
