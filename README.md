@@ -2,7 +2,7 @@
 
 Collects soccer betting odds from several sources into one format and serves the latest prices.
 The sources so far
-are Polymarket, Kalshi and a mock generator with made-up teams. Each source is listed separately; the same
+are Polymarket, Kalshi, SX Bet and a mock generator with made-up teams. Each source is listed separately; the same
 match is not yet linked between them.
 
 ## Run
@@ -22,25 +22,35 @@ Needs the .NET 10 SDK.
 - http://localhost:5151/api/v1/stats: how many prices were received, changed, ignored and dropped
 - http://localhost:5151/health/live and `/health/ready`
 
-Settings are in `src/DeltaPulse.Api/appsettings.json`. In Development all three
-sources are on. Everywhere else, every source is off until you turn it on.
+Settings are in `src/DeltaPulse.Api/appsettings.json`. In Development the sources
+that need no key are on. Everywhere else, every source is off until you turn it on.
 Prices are kept in memory unless `ConnectionStrings:Redis` is set, for example to `localhost:6379`.
 
 ## Sources
 
-Both real sources cover soccer match results (home, draw, away), use public endpoints that need no sign-in,
-and are asked for prices every 30 seconds (`PollInterval`). The price is the best ask: what it costs to buy that
-result now, before fees. A price is skipped when the best
-buy and sell offers are more than `MaxSpread` (0.10) apart, because those are usually placeholders.
+All real sources cover soccer match results (home, draw, away) and are asked for prices every `PollInterval`. On an
+exchange, the price is the best ask: what it costs to buy that result now, before fees. A price is skipped when the
+best buy and sell offers are more than `MaxSpread` (0.10) apart, because those are usually placeholders.
 
 - **Polymarket** (`Sources:Polymarket`): every soccer match that kicks off within `DaysAhead` days.
 - **Kalshi** (`Sources:Kalshi`): the competitions listed in `Series`, one request each per poll.
+- **SX Bet** (`Sources:SxBet`, needs a key): every soccer match it has open.
 
 Leagues are named as each source names them. Scores come from the same sources, once per poll, so they can be half a
 minute behind. A match can lack a score, and Kalshi's prices are still collected when its scores can't be.
 
 Failed requests are retried with growing waits. Every running copy of the app polls for itself, so before running
 several, let only one copy at a time poll each source, for example by holding a short lock in Redis.
+
+### Add an API key
+
+Keys stay on your computer, outside the repository. This asks for the key, then turns the source on in Development:
+
+    dotnet user-secrets set "Sources:SxBet:ApiKey" (Read-Host "SX Bet key") --id deltapulse-api
+    dotnet user-secrets set "Sources:SxBet:Enabled" true --id deltapulse-api
+
+`Read-Host` is PowerShell. Outside Development, set environment
+variables such as `Sources__SxBet__ApiKey`. The app doesn't start if a source is on without its key.
 
 ## Test
 
