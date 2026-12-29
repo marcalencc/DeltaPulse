@@ -117,6 +117,7 @@ public sealed partial class KalshiOddsSource(
         var from = earliestStart.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
         var query = $"milestones?category=Sports&type=soccer_tournament_multi_leg&minimum_start_date={from}&limit={MilestonePageSize}";
         var matches = new Dictionary<string, (string Id, DateTimeOffset Kickoff)>();
+        var (usable, skipped) = (0, 0);
         string? cursor = null;
         for (var i = 0; i < MaxPages; i++)
         {
@@ -128,8 +129,12 @@ public sealed partial class KalshiOddsSource(
             foreach (var match in page.Milestones)
             {
                 if (match is not { Id: { } id, StartDate: { } kickoff })
+                {
+                    skipped++;
                     continue;
+                }
 
+                usable++;
                 foreach (var ticker in match.PrimaryEventTickers ?? [])
                 {
                     if (options.Value.Series.Any(series => ticker.StartsWith($"{series}-", StringComparison.Ordinal)))
@@ -138,8 +143,15 @@ public sealed partial class KalshiOddsSource(
             }
 
             cursor = page.Cursor;
-            if (string.IsNullOrEmpty(cursor))
-                return matches;
+            if (!string.IsNullOrEmpty(cursor))
+                continue;
+
+            // Kalshi has probably changed its format. Failing keeps the old list in use.
+            if (usable == 0 && skipped > 0)
+                throw new InvalidDataException($"None of the {skipped} matches from Kalshi has a usable id and kick-off time.");
+            if (skipped > 0)
+                logger.LogWarning("Skipped {Skipped} matches from Kalshi without a usable id or kick-off time", skipped);
+            return matches;
         }
 
         throw new InvalidDataException($"Kalshi sent more than {MaxPages} pages of matches.");

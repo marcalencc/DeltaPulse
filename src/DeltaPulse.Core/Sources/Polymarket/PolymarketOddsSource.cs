@@ -79,6 +79,9 @@ public sealed partial class PolymarketOddsSource(HttpClient http, IOptions<Polym
     {
         var league = match.Series is [{ Title: { } title }, ..] ? Season().Replace(title, "") : null;
 
+        DateTimeOffset? kickoff = DateTimeOffset.TryParse(
+            match.StartTime, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var start) ? start : null;
+
         MatchScore? score = null;
         if (match.Live == true && match.Score?.Split('-') is [var home, var away] &&
             int.TryParse(home, NumberStyles.None, CultureInfo.InvariantCulture, out var homeGoals) &&
@@ -94,7 +97,7 @@ public sealed partial class PolymarketOddsSource(HttpClient http, IOptions<Polym
             score = new(homeGoals, awayGoals, clock);
         }
 
-        return new(league, match.StartTime, score);
+        return new(league, kickoff, score);
     }
 
     [GeneratedRegex(@" \d{4}$")]

@@ -96,6 +96,21 @@ public class PollingSourceTests
         Assert.Equal((0.4m, new MatchInfo(null, null, null)), (price.ImpliedProbability, price.Match));
     }
 
+    [Theory]
+    [InlineData("2026-12-29T19:30:00Z")]
+    [InlineData("2026-12-29T19:30:00")]
+    [InlineData("2026-12-29 19:30:00+00")]
+    [InlineData("2026-12-30T03:30:00+08:00")]
+    public async Task Polymarket_kickoff_is_utc_unless_it_says_otherwise(string startTime)
+    {
+        var api = new FakeApi($$"""
+            {"markets":[{"groupItemTitle":"Home FC","bestBid":0.4,"bestAsk":0.4,"acceptingOrders":true,
+            "events":[{"id":"7","title":"Home FC vs. Away FC","startTime":"{{startTime}}"}]}]}
+            """);
+
+        Assert.Equal(Kickoff, Assert.Single(await ReadAsync(CreatePolymarket(api), 1)).Match!.KickoffUtc);
+    }
+
     [Fact]
     public async Task Polymarket_minute_in_an_odd_format_leaves_the_score()
     {
@@ -140,8 +155,10 @@ public class PollingSourceTests
         Assert.Equal(new("La Liga", Kickoff, new(1, 2, null)), price.Match);
     }
 
-    [Fact]
-    public async Task Kalshi_keeps_giving_scores_when_the_list_of_matches_cannot_be_refreshed()
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{"milestones":[{"id":"m1","start_date":1798572600,"primary_event_tickers":["S1-A"]}]}""")]
+    public async Task Kalshi_keeps_giving_scores_when_the_list_of_matches_cannot_be_refreshed(string? badReply)
     {
         var page = $$"""{"events":[{{KalshiEvent("S1-A", Kalshi("Home", "0.2000"))}}],"cursor":""}""";
         var api = new FakeApi(page, page, page)
@@ -156,7 +173,7 @@ public class PollingSourceTests
         await using var prices = CreateKalshi(api, clock, "S1").StreamAsync(CancellationToken.None).GetAsyncEnumerator();
         Assert.True(await prices.MoveNextAsync());
 
-        api.Milestones = null; // Now it fails.
+        api.Milestones = badReply; // Null makes the request fail.
         for (var poll = 0; poll < 2; poll++)
         {
             clock.Now += TimeSpan.FromMinutes(poll == 0 ? 11 : 0.5);
