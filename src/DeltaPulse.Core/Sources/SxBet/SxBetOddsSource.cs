@@ -33,14 +33,17 @@ public sealed class SxBetOddsSource(
 
     /// <summary>The list of markets is large and rarely changes, so it isn't fetched on every poll.</summary>
     private static readonly TimeSpan MarketsMaxAge = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan MarketsRetryDelay = TimeSpan.FromMinutes(1);
 
     /// <summary>Scores are extra: they may hold up the prices for at most this long.</summary>
     private static readonly TimeSpan ScoresTimeout = TimeSpan.FromSeconds(5);
 
+    private static readonly long LastPossibleTime = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
+
     private readonly TimeProvider _time = time;
 
     // Replaced as a whole, and only used by the one poll that runs at a time.
-    private Dictionary<string, SxBetMarket> _markets = []; // By market hash.
+    private Dictionary<string, Market> _markets = []; // By market hash.
     private DateTimeOffset _refreshMarketsAt;
 
     public override string Name => SourceName;
@@ -48,64 +51,108 @@ public sealed class SxBetOddsSource(
     protected override async Task<IReadOnlyList<EventSnapshot>> FetchAsync(CancellationToken cancellationToken)
     {
         var now = _time.GetUtcNow();
-        if (now >= _refreshMarketsAt)
-        {
-            _markets = await FetchMarketsAsync(cancellationToken);
-            _refreshMarketsAt = now + MarketsMaxAge;
-        }
+        await RefreshMarketsAsync(now, cancellationToken);
 
         // After kick-off, offers left on a market that isn't traded live are out of date.
-        var open = _markets.Values.Where(market => market.LiveEnabled || Kickoff(market) > now).ToList();
+        var open = _markets.Values.Where(market => market.LiveEnabled || market.Kickoff > now).ToList();
         var scores = await FetchScoresAsync(open, now, cancellationToken);
 
         var snapshots = new List<EventSnapshot>();
+        var unreadable = 0;
         foreach (var batch in open.Chunk(OddsBatchSize))
         {
             // From the bettor's side: the price is what backing that outcome costs.
-            var url = $"orders-v3/odds/best?showTakerPerspective=true&marketHashes={string.Join(',', batch.Select(m => m.MarketHash))}";
+            var url = $"orders-v3/odds/best?showTakerPerspective=true&marketHashes={string.Join(',', batch.Select(m => m.Hash))}";
             var page = await GetAsync(url, SxBetJsonContext.Default.Odds, cancellationToken);
 
             // Stamped with the time we saw the price: SX Bet gives no time for the quote itself.
             var seen = _time.GetUtcNow();
             snapshots.AddRange(page.BestOdds.Select(odds => ToSnapshot(odds, scores, seen)).OfType<EventSnapshot>());
+            unreadable += page.BestOdds.Count(odds => odds.OutcomeOne is not null && ToProbability(odds.OutcomeOne) is null);
         }
 
+        // SX Bet has probably changed its format.
+        if (unreadable > 0 && snapshots.Count == 0)
+            throw new InvalidDataException($"None of the prices from SX Bet can be used, and {unreadable} can't be read.");
+        if (unreadable > 0)
+            logger.LogWarning("Skipped {Unreadable} prices from SX Bet that can't be read", unreadable);
         return snapshots;
     }
 
-    private async Task<Dictionary<string, SxBetMarket>> FetchMarketsAsync(CancellationToken cancellationToken)
+    /// <summary>Updates the list of markets when it's due. If that fails, the old list stays in use.</summary>
+    private async Task RefreshMarketsAsync(DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (now < _refreshMarketsAt)
+            return;
+
+        try
+        {
+            _markets = await FetchMarketsAsync(cancellationToken);
+            _refreshMarketsAt = now + MarketsMaxAge;
+        }
+        catch (Exception ex) when (_markets.Count > 0 && !cancellationToken.IsCancellationRequested)
+        {
+            logger.LogWarning(ex, "Could not get the list of markets from SX Bet");
+            _refreshMarketsAt = now + MarketsRetryDelay;
+        }
+    }
+
+    private async Task<Dictionary<string, Market>> FetchMarketsAsync(CancellationToken cancellationToken)
     {
         var query = $"markets/active?sportIds={SoccerId}&type={MatchResultType}&pageSize={MarketPageSize}";
-        var markets = new Dictionary<string, SxBetMarket>();
+        var markets = new Dictionary<string, Market>();
+        var skipped = 0;
         string? next = null;
         for (var i = 0; i < MaxPages; i++)
         {
             var url = next is null ? query : $"{query}&paginationKey={Uri.EscapeDataString(next)}";
             var page = await GetAsync(url, SxBetJsonContext.Default.Markets, cancellationToken);
-            foreach (var market in page.Markets)
-                markets[market.MarketHash] = market;
+            foreach (var listed in page.Markets)
+            {
+                if (ToMarket(listed) is { } market)
+                    markets[market.Hash] = market;
+                else
+                    skipped++;
+            }
 
             next = page.NextKey;
-            if (string.IsNullOrEmpty(next))
-                return markets;
+            if (!string.IsNullOrEmpty(next))
+                continue;
+
+            // SX Bet has probably changed its format. Failing keeps the old list in use.
+            if (markets.Count == 0 && skipped > 0)
+                throw new InvalidDataException($"None of the {skipped} markets from SX Bet has all its details.");
+            if (skipped > 0)
+                logger.LogWarning("Skipped {Skipped} markets from SX Bet without all their details", skipped);
+            return markets;
         }
 
         throw new InvalidDataException($"SX Bet sent more than {MaxPages} pages of markets.");
     }
+
+    /// <summary>Null when a detail is missing, or the kick-off isn't a possible time.</summary>
+    private static Market? ToMarket(SxBetMarket? listed) =>
+        listed is
+        {
+            MarketHash: { Length: > 0 } hash, EventId: { Length: > 0 } eventId, OutcomeOneName: { } outcome,
+            TeamOneName: { } home, TeamTwoName: { } away, GameTime: { } kickoff and > 0,
+        } && kickoff <= LastPossibleTime
+            ? new(hash, eventId, outcome, home, away, DateTimeOffset.FromUnixTimeSeconds(kickoff), listed.LiveEnabled == true, listed.LeagueLabel)
+            : null;
 
     /// <summary>
     /// Scores of the matches that have started, by event id. Empty when SX Bet can't give them, because prices
     /// are still worth having without.
     /// </summary>
     private async Task<Dictionary<string, MatchScore>> FetchScoresAsync(
-        List<SxBetMarket> markets, DateTimeOffset now, CancellationToken cancellationToken)
+        List<Market> markets, DateTimeOffset now, CancellationToken cancellationToken)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(ScoresTimeout);
         try
         {
             var started = markets
-                .Where(market => Kickoff(market) <= now && Kickoff(market) > now - LongestMatch)
+                .Where(market => market.Kickoff <= now && market.Kickoff > now - LongestMatch)
                 .Select(market => market.EventId)
                 .Distinct();
             var scores = new Dictionary<string, MatchScore>();
@@ -150,32 +197,30 @@ public sealed class SxBetOddsSource(
     private EventSnapshot? ToSnapshot(SxBetOdds odds, Dictionary<string, MatchScore> scores, DateTimeOffset seen)
     {
         // Backing the other side at 0.55 is the same as someone buying this one at 0.45.
-        if (!_markets.TryGetValue(odds.MarketHash, out var market) ||
+        if (odds.MarketHash is null || !_markets.TryGetValue(odds.MarketHash, out var market) ||
             ToProbability(odds.OutcomeOne) is not { } ask ||
             !options.Value.IsUsable(1m - ToProbability(odds.OutcomeTwo), ask))
             return null;
 
         MatchOutcome outcome;
-        if (market.OutcomeOneName == market.TeamOneName)
+        if (market.Outcome == market.Home)
             outcome = MatchOutcome.HomeWin;
-        else if (market.OutcomeOneName == market.TeamTwoName)
+        else if (market.Outcome == market.Away)
             outcome = MatchOutcome.AwayWin;
-        else if (market.OutcomeOneName == "Tie")
+        else if (market.Outcome == "Tie")
             outcome = MatchOutcome.Draw;
         else
             return null;
 
         return EventSnapshot.FromProbability(
-            market.EventId, SourceName, $"{market.TeamOneName} vs {market.TeamTwoName}: Match result", outcome, ask, seen,
-            new(market.LeagueLabel, Kickoff(market), scores.GetValueOrDefault(market.EventId)));
+            market.EventId, SourceName, $"{market.Home} vs {market.Away}: Match result", outcome, ask, seen,
+            new(market.League, market.Kickoff, scores.GetValueOrDefault(market.EventId)));
     }
 
     private static decimal? ToProbability(SxBetOffer? offer) =>
         decimal.TryParse(offer?.PercentageOdds, NumberStyles.None, CultureInfo.InvariantCulture, out var scaled)
             ? scaled / OddsScale
             : null;
-
-    private static DateTimeOffset Kickoff(SxBetMarket market) => DateTimeOffset.FromUnixTimeSeconds(market.GameTime);
 
     private async Task<T> GetAsync<T>(string url, JsonTypeInfo<SxBetReply<T>> type, CancellationToken cancellationToken)
     {
@@ -186,4 +231,9 @@ public sealed class SxBetOddsSource(
         var reply = await response.Content.ReadFromJsonAsync(type, cancellationToken);
         return reply is { Data: { } data } ? data : throw new InvalidDataException("SX Bet sent an empty response.");
     }
+
+    /// <summary>A listed market with all its details.</summary>
+    /// <param name="Outcome">The team this market is about, or "Tie".</param>
+    private sealed record Market(
+        string Hash, string EventId, string Outcome, string Home, string Away, DateTimeOffset Kickoff, bool LiveEnabled, string? League);
 }

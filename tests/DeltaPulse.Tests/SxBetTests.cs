@@ -86,6 +86,66 @@ public class SxBetTests
         Assert.Empty(await ReadSxBetAsync(api, Kickoff.AddHours(1)));
     }
 
+    [Theory]
+    [InlineData("\"marketHash\":\"0x1\"", "\"marketHash\":null")]
+    [InlineData("\"sportXeventId\":\"L1\"", "\"sportXeventId\":null")]
+    [InlineData("\"sportXeventId\":\"L1\"", "\"sportXeventId\":7")]
+    [InlineData("\"teamOneName\":\"Home\"", "\"teamOneName\":[]")]
+    [InlineData("\"gameTime\":", "\"kickoff\":")]
+    [InlineData("\"gameTime\":", "\"gameTime\":null,\"was\":")]
+    [InlineData("\"gameTime\":", "\"gameTime\":\"soon\",\"was\":")]
+    [InlineData("\"gameTime\":", "\"gameTime\":1798661700000,\"was\":")] // Milliseconds.
+    public async Task SxBet_skips_a_market_without_all_its_details(string detail, string broken)
+    {
+        var bad = Market("0x1", "Home").Replace(detail, broken);
+        Assert.NotEqual(Market("0x1", "Home"), bad);
+        const string half = "50000000000000000000";
+        var odds = Odds(("0x1", half, half), ("0x2", half, half));
+
+        // Also after kick-off, when scores are asked for.
+        foreach (var hours in new[] { -1, 1 })
+            Assert.Equal(MatchOutcome.AwayWin, Assert.Single(await ReadSxBetAsync(SxBetApi($"{bad},{Market("0x2", "Away")}", odds), Kickoff.AddHours(hours))).Outcome);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => ReadSxBetAsync(SxBetApi(bad, odds), Kickoff.AddHours(-1)));
+    }
+
+    [Theory]
+    [InlineData("""{"marketHash":"0x1","outcomeOne":{"percentageOdds":50000000000000000000}}""")]
+    [InlineData("""{"marketHash":"0x1","outcomeOne":{}}""")]
+    [InlineData("""{"marketHash":"0x1","outcomeOne":{"percentageOdds":"half"}}""")]
+    public async Task SxBet_skips_a_price_it_cannot_read(string bad)
+    {
+        var markets = Market("0x1", "Home") + "," + Market("0x2", "Away");
+        const string good = """{"marketHash":"0x2","outcomeOne":{"percentageOdds":"50000000000000000000"},"outcomeTwo":{"percentageOdds":"50000000000000000000"}}""";
+
+        var api = SxBetApi(markets, $$"""{"data":{"bestOdds":[{{bad}},{"marketHash":null},{{good}}]} }""");
+        Assert.Equal(MatchOutcome.AwayWin, Assert.Single(await ReadSxBetAsync(api, Kickoff.AddHours(-1))).Outcome);
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            ReadSxBetAsync(SxBetApi(markets, $$"""{"data":{"bestOdds":[{{bad}}]} }"""), Kickoff.AddHours(-1)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("""{"data":{"markets":[{"id":"new format"}]}}""")]
+    public async Task SxBet_keeps_its_markets_when_the_list_cannot_be_refreshed(string? badReply)
+    {
+        var lists = 0;
+        var odds = Odds(("0x1", "50000000000000000000", "50000000000000000000"));
+        var api = new FakeApi(url => !url.Contains("markets/active") ? odds
+            : ++lists == 1 ? $$"""{"data":{"markets":[{{Market("0x1", "Home")}}]} }""" : badReply);
+
+        // The clock moves half a minute per poll. The list is due again after 5 minutes, then a minute after failing.
+        var prices = await ReadPollAsync(CreateSxBet(api, Kickoff.AddHours(-1), polls: 12), api);
+
+        Assert.Equal(12, prices.Count);
+        Assert.Equal(2, lists);
+    }
+
+    [Fact]
+    public async Task SxBet_fails_when_it_never_got_its_markets() =>
+        await Assert.ThrowsAsync<HttpRequestException>(() => ReadSxBetAsync(new FakeApi(_ => null), Kickoff));
+
     [Fact]
     public async Task SxBet_asks_for_prices_in_batches()
     {
@@ -124,14 +184,14 @@ public class SxBetTests
     private static FakeApi SxBetApi(string markets, string odds, string? scores = null) => new(url =>
         url.Contains("markets/active") ? $$"""{"data":{"markets":[{{markets}}]} }""" : url.Contains("odds/best") ? odds : scores);
 
-    private static SxBetOddsSource CreateSxBet(FakeApi api, DateTimeOffset now) => new(
+    private static SxBetOddsSource CreateSxBet(FakeApi api, DateTimeOffset now, int polls = 1) => new(
         new HttpClient(api) { BaseAddress = SxBetOddsSource.BaseAddress }, Options.Create(new SxBetOptions { ApiKey = "secret" }),
-        new PollClock(now, api.PollEnded), NullLogger<SxBetOddsSource>.Instance);
+        new PollClock(now, polls, api.PollEnded), NullLogger<SxBetOddsSource>.Instance);
 
     private static Task<List<EventSnapshot>> ReadSxBetAsync(FakeApi api, DateTimeOffset now) =>
         ReadPollAsync(CreateSxBet(api, now), api);
 
-    /// <summary>Reads the prices of one poll.</summary>
+    /// <summary>Reads the prices of every poll the source's clock allows.</summary>
     private static async Task<List<EventSnapshot>> ReadPollAsync(IOddsSource source, FakeApi api)
     {
         var prices = new List<EventSnapshot>();
@@ -147,15 +207,20 @@ public class SxBetTests
         return prices;
     }
 
-    /// <summary>Stands still, and ends the test when the source starts waiting for its next poll.</summary>
-    private sealed class PollClock(DateTimeOffset now, CancellationTokenSource pollEnded) : TimeProvider
+    /// <summary>Moves only while the source waits for its next poll, and ends the test after the last one.</summary>
+    private sealed class PollClock(DateTimeOffset now, int polls, CancellationTokenSource pollEnded) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        private DateTimeOffset _now = now;
+        private int _left = polls;
+
+        public override DateTimeOffset GetUtcNow() => _now;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
-            pollEnded.Cancel();
-            return base.CreateTimer(callback, state, dueTime, period);
+            _now += dueTime;
+            if (--_left == 0)
+                pollEnded.Cancel();
+            return base.CreateTimer(callback, state, _left == 0 ? dueTime : TimeSpan.Zero, period);
         }
     }
 
