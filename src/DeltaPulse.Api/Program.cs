@@ -16,6 +16,7 @@ builder.Services.AddOddsPipeline(builder.Configuration);
 builder.Services.AddMockOddsSource(builder.Configuration);
 builder.Services.AddPolymarketOddsSource(builder.Configuration);
 builder.Services.AddKalshiOddsSource(builder.Configuration);
+builder.Services.AddSxBetOddsSource(builder.Configuration);
 
 builder.Services.AddHealthChecks().AddCheck<StoreHealthCheck>("store");
 

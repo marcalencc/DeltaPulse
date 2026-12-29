@@ -5,6 +5,7 @@ using DeltaPulse.Core.Sources.Kalshi;
 using DeltaPulse.Core.Sources.Mock;
 using DeltaPulse.Core.Sources.Polling;
 using DeltaPulse.Core.Sources.Polymarket;
+using DeltaPulse.Core.Sources.SxBet;
 
 namespace DeltaPulse.Core.Sources;
 
@@ -60,6 +61,10 @@ public static class OddsSourceRegistration
     public static IServiceCollection AddKalshiOddsSource(this IServiceCollection services, IConfiguration configuration) =>
         services.AddPollingOddsSource<KalshiOddsSource, KalshiOptions>(
             configuration, KalshiOddsSource.SourceName, KalshiOddsSource.BaseAddress);
+
+    public static IServiceCollection AddSxBetOddsSource(this IServiceCollection services, IConfiguration configuration) =>
+        services.AddPollingOddsSource<SxBetOddsSource, SxBetOptions>(
+            configuration, SxBetOddsSource.ConfigurationName, SxBetOddsSource.BaseAddress);
 
     public static IServiceCollection AddMockOddsSource(this IServiceCollection services, IConfiguration configuration)
     {

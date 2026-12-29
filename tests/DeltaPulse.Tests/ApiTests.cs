@@ -101,6 +101,7 @@ public class ApiTests
             .UseSetting("Sources:Mock:Enabled", mockEnabled.ToString())
             .UseSetting("Sources:Polymarket:Enabled", "false")
             .UseSetting("Sources:Kalshi:Enabled", "false")
+            .UseSetting("Sources:SxBet:Enabled", "false")
             .UseSetting("ConnectionStrings:Redis", ""));
 
     private sealed class BrokenStore : ISnapshotStore
