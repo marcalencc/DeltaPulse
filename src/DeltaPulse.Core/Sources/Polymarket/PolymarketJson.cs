@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DeltaPulse.Core.Sources.Polling;
 
 namespace DeltaPulse.Core.Sources.Polymarket;
 
@@ -13,17 +14,26 @@ internal sealed record PolymarketMarket(
     string? GroupItemTitle, decimal? BestBid, decimal? BestAsk, bool AcceptingOrders, PolymarketEvent[]? Events);
 
 /// <param name="Title">"Home vs. Away".</param>
-/// <param name="StartTime">Kick-off. Text, so that an odd value can't fail the whole page.</param>
+/// <param name="StartTime">Kick-off.</param>
 /// <param name="Score">"1-2", home first. Missing before kick-off, and for leagues without live scores.</param>
 /// <param name="Elapsed">Minutes played, such as "70".</param>
-/// <param name="Period">"1H", "HT", "2H" and so on.</param>
+/// <param name="Period">"1H", "HT", "2H", "FT", "VFT" and so on.</param>
 internal sealed record PolymarketEvent(
-    string Id, string Title, bool? Live, bool? Ended, string? StartTime,
-    string? Score, string? Elapsed, string? Period, PolymarketSeries[]? Series);
+    string Id, string Title, bool? Ended,
+    [property: JsonConverter(typeof(OptionalConverter<bool?>))] bool? Live,
+    [property: JsonConverter(typeof(OptionalConverter<DateTimeOffset?>))] DateTimeOffset? StartTime,
+    [property: JsonConverter(typeof(OptionalConverter<string>))] string? Score,
+    [property: JsonConverter(typeof(OptionalConverter<string>))] string? Elapsed,
+    [property: JsonConverter(typeof(OptionalConverter<string>))] string? Period,
+    [property: JsonConverter(typeof(OptionalConverter<PolymarketSeries[]>))] PolymarketSeries[]? Series);
 
 /// <param name="Title">The league, sometimes with the season, such as "La Liga 2025".</param>
 internal sealed record PolymarketSeries(string? Title);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(PolymarketPage))]
+[JsonSerializable(typeof(PolymarketSeries[]))]
+[JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(bool?))]
+[JsonSerializable(typeof(DateTimeOffset?))]
 internal sealed partial class PolymarketJsonContext : JsonSerializerContext;

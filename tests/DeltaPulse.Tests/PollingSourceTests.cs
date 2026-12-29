@@ -33,6 +33,7 @@ public class PollingSourceTests
     [Theory]
     [InlineData("true", "1H", "43", "43'")]
     [InlineData("true", "HT", "", "HT")]
+    [InlineData("true", "VFT", "", "FT")]
     [InlineData("false", "1H", "43", null)]
     public async Task Polymarket_gives_league_kickoff_and_live_score(string live, string period, string elapsed, string? clock)
     {
@@ -51,6 +52,7 @@ public class PollingSourceTests
     [InlineData("live", "2nd", "70'", "70'")]
     [InlineData("live", "1st", "01'", "1'")]
     [InlineData("live", "1st", "45+2'", "45+2'")]
+    [InlineData("live", "1st", "00'", "0'")]
     [InlineData("live", "Halftime", "45'", "HT")]
     [InlineData("closed", "FT", "90'", "FT")]
     [InlineData("created", "", "", null)]
@@ -68,10 +70,102 @@ public class PollingSourceTests
                 """,
         };
 
-        var price = Assert.Single(await ReadAsync(CreateKalshi(api, new FixedTime(Kickoff.AddHours(1)), "S1"), 1));
+        var price = Assert.Single(await ReadAsync(CreateKalshi(api, new TestClock { Now = Kickoff.AddHours(1) }, "S1"), 1));
 
         Assert.Equal(new("La Liga", Kickoff, clock is null ? null : new(1, 2, clock)), price.Match);
         Assert.EndsWith("live_data/batch?milestone_ids=m1", api.ScoreRequests[1]);
+    }
+
+    [Theory]
+    [InlineData("\"startTime\":5")]
+    [InlineData("\"startTime\":\"\"")]
+    [InlineData("\"live\":\"yes\"")]
+    [InlineData("\"live\":true,\"score\":1")]
+    [InlineData("\"live\":true,\"score\":\"1\"")]
+    [InlineData("\"series\":{\"title\":\"La Liga\"}")]
+    [InlineData("\"series\":[{\"title\":7}]")]
+    public async Task Polymarket_details_in_an_odd_format_do_not_cost_the_price(string details)
+    {
+        var api = new FakeApi($$"""
+            {"markets":[{"groupItemTitle":"Home FC","bestBid":0.4,"bestAsk":0.4,"acceptingOrders":true,
+            "events":[{"id":"7","title":"Home FC vs. Away FC",{{details}}}]}]}
+            """);
+
+        var price = Assert.Single(await ReadAsync(CreatePolymarket(api), 1));
+
+        Assert.Equal((0.4m, new MatchInfo(null, null, null)), (price.ImpliedProbability, price.Match));
+    }
+
+    [Fact]
+    public async Task Polymarket_minute_in_an_odd_format_leaves_the_score()
+    {
+        var api = new FakeApi("""
+            {"markets":[{"groupItemTitle":"Home FC","bestBid":0.4,"bestAsk":0.4,"acceptingOrders":true,"events":[{"id":"7",
+            "title":"Home FC vs. Away FC","live":true,"score":"1-2","period":"1H","elapsed":43}]}]}
+            """);
+
+        Assert.Equal(new(1, 2, "1H"), Assert.Single(await ReadAsync(CreatePolymarket(api), 1)).Match!.Score);
+    }
+
+    [Fact]
+    public async Task Kalshi_league_in_an_odd_format_does_not_cost_the_price()
+    {
+        var api = new FakeApi($$"""{"events":[{{KalshiEvent("S1-A", Kalshi("Home", "0.2000"))}}],"cursor":""}"""
+            .Replace("\"La Liga\"", "[1]"));
+
+        Assert.Null(Assert.Single(await ReadAsync(CreateKalshi(api, "S1"), 1)).Match!.League);
+    }
+
+    [Fact]
+    public async Task Kalshi_matches_without_usable_details_do_not_cost_the_other_scores()
+    {
+        var api = new FakeApi($$"""{"events":[{{KalshiEvent("S1-A", Kalshi("Home", "0.2000"))}}],"cursor":""}""")
+        {
+            Milestones = """
+                {"milestones":[{"id":"x","start_date":null,"primary_event_tickers":["S1-X"]},
+                {"id":"y","start_date":"soon","primary_event_tickers":["S1-Y"]},
+                {"start_date":"2026-12-29T19:30:00Z","primary_event_tickers":["S1-Z"]},
+                {"id":"m1","start_date":"2026-12-29T19:30:00Z","primary_event_tickers":["S1-A"]}]}
+                """,
+            LiveData = """
+                {"live_datas":[{"milestone_id":"a","details":null},{"milestone_id":"b"},
+                {"details":{"status":"live","half":"1st","time":"9'","home_same_game_score":0,"away_same_game_score":0} },
+                {"milestone_id":"c","details":{"status":"live","home_same_game_score":"","away_same_game_score":0} },
+                {"milestone_id":"m1","details":{"status":"live","half":"","home_same_game_score":1,"away_same_game_score":2} }]}
+                """,
+        };
+
+        var price = Assert.Single(await ReadAsync(CreateKalshi(api, new TestClock { Now = Kickoff.AddHours(1) }, "S1"), 1));
+
+        Assert.Equal(new("La Liga", Kickoff, new(1, 2, null)), price.Match);
+    }
+
+    [Fact]
+    public async Task Kalshi_keeps_giving_scores_when_the_list_of_matches_cannot_be_refreshed()
+    {
+        var page = $$"""{"events":[{{KalshiEvent("S1-A", Kalshi("Home", "0.2000"))}}],"cursor":""}""";
+        var api = new FakeApi(page, page, page)
+        {
+            Milestones = """{"milestones":[{"id":"m1","start_date":"2026-12-29T19:30:00Z","primary_event_tickers":["S1-A"]}]}""",
+            LiveData = """
+                {"live_datas":[{"milestone_id":"m1","details":{"status":"live","half":"1st","time":"9'",
+                "home_same_game_score":1,"away_same_game_score":0} }]}
+                """,
+        };
+        var clock = new TestClock { Now = Kickoff.AddMinutes(9) };
+        await using var prices = CreateKalshi(api, clock, "S1").StreamAsync(CancellationToken.None).GetAsyncEnumerator();
+        Assert.True(await prices.MoveNextAsync());
+
+        api.Milestones = null; // Now it fails.
+        for (var poll = 0; poll < 2; poll++)
+        {
+            clock.Now += TimeSpan.FromMinutes(poll == 0 ? 11 : 0.5);
+            Assert.True(await prices.MoveNextAsync());
+            Assert.Equal(new("La Liga", Kickoff, new(1, 0, "9'")), prices.Current.Match);
+        }
+
+        // The list worked once, failed once, and wasn't asked for again half a minute later.
+        Assert.Equal(2, api.ScoreRequests.Count(url => url.Contains("/milestones?")));
     }
 
     [Fact]
@@ -193,7 +287,7 @@ public class PollingSourceTests
 
         /// <summary>Kalshi's requests for matches and scores, which fail unless a reply is set.</summary>
         public List<string> ScoreRequests { get; } = [];
-        public string? Milestones { get; init; }
+        public string? Milestones { get; set; }
         public string? LiveData { get; init; }
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
@@ -217,8 +311,12 @@ public class PollingSourceTests
         }
     }
 
-    private sealed class FixedTime(DateTimeOffset now) : TimeProvider
+    /// <summary>Stands still until told otherwise. Waits between polls end at once.</summary>
+    private sealed class TestClock : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset Now { get; set; }
+        public override DateTimeOffset GetUtcNow() => Now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(callback, state, TimeSpan.Zero, period);
     }
 }

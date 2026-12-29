@@ -101,6 +101,10 @@ function updateRows() {
     }
   }
   rows = updated;
+
+  // Forget leagues without matches, so a page left open doesn't collect them.
+  const current = new Set([...rows.values()].map(row => row.league));
+  for (const name of leagues.keys()) if (!current.has(name)) leagues.delete(name);
 }
 
 function createRow(marketName) {

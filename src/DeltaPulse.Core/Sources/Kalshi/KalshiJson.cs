@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DeltaPulse.Core.Sources.Polling;
 
 namespace DeltaPulse.Core.Sources.Kalshi;
 
@@ -8,7 +9,8 @@ internal sealed record KalshiPage(KalshiEvent[] Events, string? Cursor);
 
 /// <param name="Title">"Home vs Away".</param>
 internal sealed record KalshiEvent(
-    string EventTicker, string Title, KalshiMarket[]? Markets, KalshiEventMetadata? ProductMetadata);
+    string EventTicker, string Title, KalshiMarket[]? Markets,
+    [property: JsonConverter(typeof(OptionalConverter<KalshiEventMetadata>))] KalshiEventMetadata? ProductMetadata);
 
 /// <param name="Competition">The league, such as "La Liga".</param>
 internal sealed record KalshiEventMetadata(string? Competition);
@@ -22,11 +24,16 @@ internal sealed record KalshiMilestonePage(KalshiMilestone[] Milestones, string?
 
 /// <summary>A match, which Kalshi keeps apart from the events people trade on.</summary>
 /// <param name="StartDate">Kick-off. The times on Kalshi's markets are about three hours later.</param>
-internal sealed record KalshiMilestone(string Id, DateTimeOffset StartDate, string[]? PrimaryEventTickers);
+internal sealed record KalshiMilestone(
+    string? Id,
+    [property: JsonConverter(typeof(OptionalConverter<DateTimeOffset?>))] DateTimeOffset? StartDate,
+    string[]? PrimaryEventTickers);
 
 internal sealed record KalshiLiveDataPage(KalshiLiveData[] LiveDatas);
 
-internal sealed record KalshiLiveData(string MilestoneId, KalshiLiveDetails Details);
+internal sealed record KalshiLiveData(
+    string? MilestoneId,
+    [property: JsonConverter(typeof(OptionalConverter<KalshiLiveDetails>))] KalshiLiveDetails? Details);
 
 /// <param name="Status">"live" while playing, "closed" afterwards.</param>
 /// <param name="Half">"1st", "Halftime", "2nd", "FT" and so on.</param>
@@ -40,4 +47,7 @@ internal sealed record KalshiLiveDetails(
 [JsonSerializable(typeof(KalshiPage))]
 [JsonSerializable(typeof(KalshiMilestonePage))]
 [JsonSerializable(typeof(KalshiLiveDataPage))]
+[JsonSerializable(typeof(KalshiEventMetadata))]
+[JsonSerializable(typeof(KalshiLiveDetails))]
+[JsonSerializable(typeof(DateTimeOffset?))]
 internal sealed partial class KalshiJsonContext : JsonSerializerContext;
