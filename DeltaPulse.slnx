@@ -1,7 +1,9 @@
 <Solution>
   <Folder Name="/src/">
-    <Project Path="src/DeltaPulse.Api/DeltaPulse.Api.csproj" />
+    <Project Path="src/DeltaPulse.App/DeltaPulse.App.csproj" />
+    <Project Path="src/DeltaPulse.Collector/DeltaPulse.Collector.csproj" />
     <Project Path="src/DeltaPulse.Core/DeltaPulse.Core.csproj" />
+    <Project Path="src/DeltaPulse.Web/DeltaPulse.Web.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/DeltaPulse.Tests/DeltaPulse.Tests.csproj" />

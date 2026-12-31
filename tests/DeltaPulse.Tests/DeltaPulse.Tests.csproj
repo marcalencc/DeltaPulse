@@ -21,7 +21,10 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\DeltaPulse.Core\DeltaPulse.Core.csproj" />
-    <ProjectReference Include="..\..\src\DeltaPulse.Api\DeltaPulse.Api.csproj" />
+    <ProjectReference Include="..\..\src\DeltaPulse.App\DeltaPulse.App.csproj" />
+    <ProjectReference Include="..\..\src\DeltaPulse.Collector\DeltaPulse.Collector.csproj" />
+    <!-- The alias tells its Program class apart from the others. -->
+    <ProjectReference Include="..\..\src\DeltaPulse.Web\DeltaPulse.Web.csproj" Aliases="web" />
   </ItemGroup>
 
 </Project>

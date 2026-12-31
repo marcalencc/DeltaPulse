@@ -5,19 +5,25 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
-using DeltaPulse.Api;
+using Microsoft.Extensions.Options;
+using DeltaPulse.App;
+using DeltaPulse.Collector;
 using DeltaPulse.Core.Odds;
-using DeltaPulse.Core.Sources.Mock;
+using DeltaPulse.Collector.Sources.Mock;
 using DeltaPulse.Core.Storage;
 
 namespace DeltaPulse.Tests;
 
+/// <summary>The collector and the app, started from their own Program files and sharing one store.</summary>
 public class ApiTests
 {
     [Fact]
     public async Task Mock_soccer_odds_reach_the_odds_endpoints()
     {
-        await using var app = CreateApp(mockEnabled: true);
+        var store = NewStore();
+        await using var collector = CreateCollector(store, mockEnabled: true);
+        using var collectorClient = collector.CreateClient(); // Starts it.
+        await using var app = CreateApp(store);
         var client = app.CreateClient();
         LiveEventsResponse? live = null;
         for (var i = 0; i < 100 && live?.Events.Sum(e => e.Markets.Sum(m => m.Prices.Count)) != MockOddsGenerator.FixtureCount * 3; i++)
@@ -48,7 +54,7 @@ public class ApiTests
     [InlineData("offset=-1", "offset")]
     public async Task Bad_paging_is_rejected(string query, string field)
     {
-        await using var app = CreateApp(mockEnabled: false);
+        await using var app = CreateApp(NewStore());
         var problem = await AssertProblem(
             await app.CreateClient().GetAsync($"/api/v1/events/live?{query}"), HttpStatusCode.BadRequest);
         Assert.True(problem.GetProperty("errors").TryGetProperty(field, out _));
@@ -60,33 +66,48 @@ public class ApiTests
     [InlineData("/api/v1/sources")]
     public async Task Odds_are_unavailable_when_the_store_cannot_be_read(string path)
     {
-        await using var app = CreateApp(mockEnabled: false).WithWebHostBuilder(host =>
-            host.ConfigureTestServices(services => services.AddSingleton<ISnapshotStore, BrokenStore>()));
+        await using var app = CreateApp(new BrokenStore());
         await AssertProblem(await app.CreateClient().GetAsync(path), HttpStatusCode.ServiceUnavailable);
     }
 
     [Theory]
     [InlineData("/health/live")]
     [InlineData("/health/ready")]
-    [InlineData("/api/v1/stats")]
-    public async Task Endpoint_responds_with_no_sources_enabled(string path)
+    public async Task App_is_healthy_without_a_collector(string path)
     {
-        await using var app = CreateApp(mockEnabled: false);
-        var response = await app.CreateClient().GetAsync(path);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        await using var app = CreateApp(NewStore());
+        Assert.Equal(HttpStatusCode.OK, (await app.CreateClient().GetAsync(path)).StatusCode);
     }
 
     [Theory]
-    [InlineData("/", "text/html")]
-    [InlineData("/site.js", "text/javascript")]
-    [InlineData("/site.css", "text/css")]
-    public async Task Odds_page_is_served(string path, string mediaType)
+    [InlineData("/health/live")]
+    [InlineData("/health/ready")]
+    [InlineData("/api/v1/stats")]
+    public async Task Collector_responds_with_no_sources_enabled(string path)
     {
-        await using var app = CreateApp(mockEnabled: false);
-        var response = await app.CreateClient().GetAsync(path);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(mediaType, response.Content.Headers.ContentType?.MediaType);
-        Assert.True(response.Headers.CacheControl?.NoCache);
+        await using var collector = CreateCollector(NewStore(), mockEnabled: false);
+        Assert.Equal(HttpStatusCode.OK, (await collector.CreateClient().GetAsync(path)).StatusCode);
+    }
+
+    [Fact]
+    public async Task Source_without_live_prices_is_listed()
+    {
+        var store = NewStore();
+        await store.SaveSourcesAsync(["Quiet"]);
+        await using var app = CreateApp(store);
+        var sources = await app.CreateClient().GetFromJsonAsync<SourcesResponse>("/api/v1/sources");
+        Assert.Equal(new SourceStatus("Quiet", 0, 0, null), Assert.Single(sources!.Sources));
+    }
+
+    [Fact]
+    public void App_and_collector_do_not_start_without_redis()
+    {
+        using var app = new WebApplicationFactory<LiveEventsResponse>()
+            .WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Redis", ""));
+        using var collector = new WebApplicationFactory<PipelineStats>()
+            .WithWebHostBuilder(host => host.UseSetting("ConnectionStrings:Redis", ""));
+        Assert.Contains("ConnectionStrings:Redis", Assert.Throws<InvalidOperationException>(app.CreateClient).Message);
+        Assert.Contains("ConnectionStrings:Redis", Assert.Throws<InvalidOperationException>(collector.CreateClient).Message);
     }
 
     private static async Task<JsonElement> AssertProblem(HttpResponseMessage response, HttpStatusCode status)
@@ -96,18 +117,28 @@ public class ApiTests
         return await response.Content.ReadFromJsonAsync<JsonElement>();
     }
 
-    private static WebApplicationFactory<Program> CreateApp(bool mockEnabled) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(host => host
+    private static InMemorySnapshotStore NewStore() => new(Options.Create(new StorageOptions()), TimeProvider.System);
+
+    private static WebApplicationFactory<LiveEventsResponse> CreateApp(ISnapshotStore store) =>
+        new WebApplicationFactory<LiveEventsResponse>().WithWebHostBuilder(host => UseStore(host, store));
+
+    private static WebApplicationFactory<PipelineStats> CreateCollector(ISnapshotStore store, bool mockEnabled) =>
+        new WebApplicationFactory<PipelineStats>().WithWebHostBuilder(host => UseStore(host, store)
             .UseSetting("Sources:Mock:Enabled", mockEnabled.ToString())
             .UseSetting("Sources:Polymarket:Enabled", "false")
             .UseSetting("Sources:Kalshi:Enabled", "false")
-            .UseSetting("Sources:SxBet:Enabled", "false")
-            .UseSetting("ConnectionStrings:Redis", ""));
+            .UseSetting("Sources:SxBet:Enabled", "false"));
+
+    private static IWebHostBuilder UseStore(IWebHostBuilder host, ISnapshotStore store) => host
+        .UseSetting("ConnectionStrings:Redis", "never-used")
+        .ConfigureTestServices(services => services.AddSingleton(store));
 
     private sealed class BrokenStore : ISnapshotStore
     {
         public Task<bool> TryUpdateAsync(EventSnapshot snapshot) => throw new InvalidOperationException("Simulated outage");
         public Task<IReadOnlyList<EventSnapshot>> GetLiveAsync() => throw new InvalidOperationException("Simulated outage");
+        public Task SaveSourcesAsync(string[] names) => throw new InvalidOperationException("Simulated outage");
+        public Task<string[]> GetSourcesAsync() => throw new InvalidOperationException("Simulated outage");
         public Task PingAsync() => throw new InvalidOperationException("Simulated outage");
     }
 }
