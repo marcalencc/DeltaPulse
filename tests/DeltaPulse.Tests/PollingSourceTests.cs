@@ -3,9 +3,9 @@ using System.Text;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
-using DeltaPulse.Core.Sources;
-using DeltaPulse.Core.Sources.Kalshi;
-using DeltaPulse.Core.Sources.Polymarket;
+using DeltaPulse.Collector.Sources;
+using DeltaPulse.Collector.Sources.Kalshi;
+using DeltaPulse.Collector.Sources.Polymarket;
 
 namespace DeltaPulse.Tests;
 

@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Options;
-using DeltaPulse.Core.Sources.Mock;
+using DeltaPulse.Collector.Sources.Mock;
 
 namespace DeltaPulse.Tests;
 

@@ -4,8 +4,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
-using DeltaPulse.Core.Pipeline;
-using DeltaPulse.Core.Sources;
+using DeltaPulse.Collector.Pipeline;
+using DeltaPulse.Collector.Sources;
 using DeltaPulse.Core.Storage;
 
 namespace DeltaPulse.Tests;
@@ -54,6 +54,7 @@ public class PipelineTests
     {
         var builder = Host.CreateEmptyApplicationBuilder(null);
         builder.Configuration.AddInMemoryCollection([new("Pipeline:SourceRestartDelay", "00:00:00.010")]);
+        builder.Services.AddSingleton<ISnapshotStore, InMemorySnapshotStore>();
         builder.Services.AddOddsPipeline(builder.Configuration);
         addSources(builder.Services);
         return builder.Build();

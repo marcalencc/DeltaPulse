@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
-using DeltaPulse.Core.Pipeline;
 using DeltaPulse.Core.Storage;
 using StackExchange.Redis;
 
@@ -12,7 +11,7 @@ public abstract class SnapshotStoreTests
     private readonly DateTimeOffset _now = DateTimeOffset.UtcNow;
     private readonly string _eventId = Guid.NewGuid().ToString("N"); // Keeps runs against a shared Redis apart.
 
-    protected static IOptions<PipelineOptions> StoreOptions { get; } = Options.Create(new PipelineOptions());
+    protected static IOptions<StorageOptions> StoreOptions { get; } = Options.Create(new StorageOptions());
 
     protected abstract ISnapshotStore Store { get; }
 
@@ -28,6 +27,14 @@ public abstract class SnapshotStoreTests
         var match = new MatchInfo("League", _now, new(1, 0, "43'"));
         Assert.False(await Store.TryUpdateAsync(Price(0.55m, 3) with { Match = match }), "a new score isn't a changed price");
         Assert.Equal(match, (await Live())!.Match);
+    }
+
+    protected async Task CheckSourceList()
+    {
+        await Store.SaveSourcesAsync(["A", "SX Bet"]);
+        Assert.Equal(["A", "SX Bet"], await Store.GetSourcesAsync());
+        await Store.SaveSourcesAsync(["B"]);
+        Assert.Equal(["B"], await Store.GetSourcesAsync());
     }
 
     protected async Task CheckExpiry()
@@ -75,6 +82,9 @@ public class InMemorySnapshotStoreTests : SnapshotStoreTests
     public Task Keeps_only_new_and_changed_prices() => CheckUpdateRules();
 
     [Fact]
+    public Task Keeps_the_last_list_of_sources() => CheckSourceList();
+
+    [Fact]
     public Task Drops_prices_that_are_too_old() => CheckExpiry();
 
     [Fact]
@@ -103,6 +113,9 @@ public class RedisSnapshotStoreTests : SnapshotStoreTests
 
     [RedisFact]
     public Task Keeps_only_new_and_changed_prices() => CheckUpdateRules();
+
+    [RedisFact]
+    public Task Keeps_the_last_list_of_sources() => CheckSourceList();
 
     [RedisFact]
     public Task Drops_prices_that_are_too_old() => CheckExpiry();

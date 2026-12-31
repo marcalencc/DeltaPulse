@@ -5,8 +5,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
-using DeltaPulse.Core.Sources;
-using DeltaPulse.Core.Sources.SxBet;
+using DeltaPulse.Collector.Sources;
+using DeltaPulse.Collector.Sources.SxBet;
 
 namespace DeltaPulse.Tests;
 

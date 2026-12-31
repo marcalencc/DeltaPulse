@@ -2,14 +2,13 @@ using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using DeltaPulse.Core.Odds;
-using DeltaPulse.Core.Pipeline;
 using StackExchange.Redis;
 
 namespace DeltaPulse.Core.Storage;
 
-/// <summary>Shares the latest prices between every running copy of the app.</summary>
+/// <summary>Shares the latest prices between the collector and every running copy of the app.</summary>
 public sealed class RedisSnapshotStore(
-    IConnectionMultiplexer redis, IOptions<PipelineOptions> options, TimeProvider time) : ISnapshotStore
+    IConnectionMultiplexer redis, IOptions<StorageOptions> options, TimeProvider time) : ISnapshotStore
 {
     // The {deltapulse} tag keeps the keys on one node if Redis is ever clustered.
     private static readonly RedisKey[] Keys =
@@ -19,7 +18,9 @@ public sealed class RedisSnapshotStore(
         "{deltapulse}:seen",      // key scored by timestamp
     ];
 
-    // Compare and write in one step, so copies of the app can't overwrite each other's newer prices. Expired prices
+    private static readonly RedisKey SourcesKey = "{deltapulse}:sources"; // Names as a JSON list.
+
+    // Compare and write in one step, so an older price can never replace a newer one. Expired prices
     // are cleared here and not when reading, so reads never change anything. At most 100 per write, to stay quick.
     private const string UpdateScript = """
         for _, key in ipairs(redis.call('ZRANGEBYSCORE', KEYS[3], '-inf', '(' .. ARGV[5], 'LIMIT', 0, 100)) do
@@ -77,6 +78,15 @@ public sealed class RedisSnapshotStore(
                 .Select(json => JsonSerializer.Deserialize((string)json!, OddsJsonContext.Default.EventSnapshot)!)
                 .Where(snapshot => snapshot.TimestampUtc >= cutoff),
         ];
+    }
+
+    public Task SaveSourcesAsync(string[] names) =>
+        redis.GetDatabase().StringSetAsync(SourcesKey, JsonSerializer.Serialize(names, OddsJsonContext.Default.StringArray));
+
+    public async Task<string[]> GetSourcesAsync()
+    {
+        var json = await redis.GetDatabase().StringGetAsync(SourcesKey);
+        return json.IsNull ? [] : JsonSerializer.Deserialize((string)json!, OddsJsonContext.Default.StringArray)!;
     }
 
     public Task PingAsync() => redis.GetDatabase().PingAsync();
