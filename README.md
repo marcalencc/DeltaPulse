@@ -37,6 +37,16 @@ Each project has its own `appsettings.json`. In Development the sources that nee
 source is off until you turn it on in the collector, and the collector and the app don't start without
 `ConnectionStrings:Redis`. The web project finds the app at `ReverseProxy:Clusters:app:Destinations:app1:Address`.
 
+### With Docker
+
+Needs only Docker, which also runs its own Redis:
+
+    docker compose up --build
+
+The page is then at http://localhost:8080. This starts one collector, three copies of the app, the web project and
+Redis. Polymarket and Kalshi are on. For SX Bet, copy `.env.example` to `.env` and add your key there. Stop everything
+with Ctrl+C, or with `docker compose down`, which also removes the containers.
+
 ## Sources
 
 All real sources cover soccer match results (home, draw, away) and are asked for prices every `PollInterval`. On an

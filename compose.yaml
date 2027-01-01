@@ -1,0 +1,59 @@
+# Starts everything with: docker compose up --build
+# The page is at http://localhost:8080
+
+services:
+  redis:
+    image: redis:8-alpine
+    # Nothing is saved to disk: the collector fills an empty Redis again within a minute.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # Keep this at one copy: each would ask the bookmakers for the same odds.
+  collector:
+    build:
+      context: .
+      target: collector
+    environment:
+      ConnectionStrings__Redis: redis:6379
+      Sources__Polymarket__Enabled: "true"
+      Sources__Kalshi__Enabled: "true"
+    # Sources that need a key are turned on here. See .env.example.
+    env_file:
+      - path: .env
+        required: false
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      ConnectionStrings__Redis: redis:6379
+    deploy:
+      replicas: 3
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      # Docker answers the name "app" with the address of every copy.
+      ReverseProxy__Clusters__app__Destinations__app1__Address: http://app:8080
+    # The only port open outside Docker, and only on this computer.
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - app
+    restart: unless-stopped

@@ -1,0 +1,8 @@
+# Only what the Dockerfile copies is sent to Docker, so keys and local files can't end up in an image.
+*
+!global.json
+!Directory.Build.props
+!src/
+**/bin/
+**/obj/
+**/.env
